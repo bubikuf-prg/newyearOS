@@ -1,0 +1,11 @@
+# Build artifacts
+/build/
+/output/
+/tmp/
+
+# Reference / scratch
+_ref/
+_ref_paths.txt
+*.sha256
+*.md5
+*.sha512

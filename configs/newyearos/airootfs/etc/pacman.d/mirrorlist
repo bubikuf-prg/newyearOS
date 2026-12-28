@@ -1,0 +1,9 @@
+# NewYear OS — default pacman mirror list
+# Russian mirrors first (optimized for Krasnodar Krai / South Russia),
+# then official Arch mirrors as fallback.
+# Adjust by running `choose-mirror` on first boot if needed.
+
+Server = https://mirror.yandex.ru/mirrors/archlinux/$repo/os/$arch
+Server = https://mirror.fedorina.com/archlinux/$repo/os/$arch
+Server = https://mirror.pnl.ru/archlinux/$repo/os/$arch
+Server = https://archlinux.org/mirrors/$repo/os/$arch

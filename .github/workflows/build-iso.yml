@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write   # needed to create/update GitHub Releases
+  issues: write    # needed to auto-report build failures with the log tail
 
 jobs:
   build:
@@ -79,6 +80,40 @@ jobs:
 
           echo "=== Built ISO ==="
           ls -lh "${out_dir}"
+
+      - name: Report build failure (auto-diagnostic issue)
+        if: failure()
+        run: |
+          set -euo pipefail
+          log_file="build/output/build.log"
+          if [[ ! -f "${log_file}" ]]; then
+            echo "::error::No build log found at ${log_file}"
+            exit 0
+          fi
+          # Build a GitHub issue body with the tail of the build log so the
+          # real failure reason is readable from the API (logs/artifacts are
+          # not reachable from outside the Actions infra).
+          {
+            echo "## NewYear OS CI build failed (auto-diagnostic)"
+            echo ""
+            echo "**Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "**Commit:** \`${GITHUB_SHA}\`"
+            echo "**Branch/ref:** \`${GITHUB_REF}\`"
+            echo ""
+            echo "### Build log tail (last 200 lines)"
+            echo ""
+            echo '```'
+            tail -n 200 "${log_file}"
+            echo '```'
+          } > /tmp/issue_body.md
+
+          curl -sS -X POST \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -F "title=[CI] NewYear OS ISO build failed (run ${GITHUB_RUN_ID})" \
+            -F "body=@/tmp/issue_body.md" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/issues"
+          echo ""
 
       - name: Upload build log artifact (always, for debugging)
         if: always()

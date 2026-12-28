@@ -21,7 +21,7 @@ ca-certificates
 # --- Kernel, firmware & microcode ---
 linux
 linux-firmware
-linux-firmware-amd-gpu      # RX 580 (Polaris) device firmware
+linux-firmware-amdgpu       # RX 580 (Polaris) device firmware
 linux-firmware-intel-i915
 intel-ucode                 # Intel Xeon X99 CPU microcode
 amd-ucode
@@ -31,24 +31,22 @@ amdgpu                      # AMD GPU kernel driver (RX 580 / Polaris)
 xf86-video-amdgpu           # Xorg driver fallback
 mesa                       # graphics stack (GL + Vulkan drivers)
 lib32-mesa                  # 32-bit GL for games / Wine
+mesa-utils                  # provides glxinfo / eglinfo (debug GL tools)
 vulkan-radeon               # RADV Vulkan driver for AMD
 vulkan-tools                # vulkaninfo / vulkan validation (debug)
-glxinfo                     # glxinfo (debug GL)
-eglinfo
-mesa-vulkan-drivers
 
 # --- Desktop: KDE Plasma ---
 kde-plasma-desktop
 kde-baseapps
 kde-cli-tools
 kde-konsole
-kde-wallpapers-breeze
 kde-wallpapers
+plasma-workspace-wallpapers
 sddm-kde
 plasma-desktop-integration
 plasma-browser-integration
-kde-decor-breeze
 kcolorschemes
+breeze                      # Breeze visual style (window decoration/theme)
 
 # --- Networking / Bluetooth ---
 NetworkManager
@@ -76,11 +74,12 @@ pavucontrol
 
 # --- Gaming stack ---
 steam                      # Steam client
-protonup-ng                # ProtonUp-Qt (GE-Proton, etc.)
+# ProtonUp-Qt (GE-Proton, etc.) is NOT in the official repos (AUR-only).
+# Install it after boot via Flatpak:
+#   flatpak install -y flathub com.davidotek.ProtonUp-Qt
 lutris                     # non-Steam game launcher
 gamemode                   # Feral GameMode (perf governor)
-wine                      # Windows game compatibility
-wine-staging
+wine-staging                # Windows game compatibility (provides wine)
 
 # --- Work / Office ---
 firefox

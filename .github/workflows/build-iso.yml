@@ -98,6 +98,19 @@ jobs:
               listing += cp.execSync('ls -la build/output 2>&1 || true').toString();
             } catch (e) { listing = '(could not list build/)'; }
 
+            // Run a manual pacman sync inside the chroot to see the real
+            // database sync errors (the mkarchiso log hides them).
+            let syncOut = '';
+            try {
+              syncOut += cp.execSync('arch-chroot build/work/x86_64/airootfs pacman -Sy 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
+            } catch (e) { syncOut = '(arch-chroot sync failed: ' + String(e.message) + ')'; }
+            let syncPkgs = '';
+            try {
+              syncPkgs += cp.execSync('arch-chroot build/work/x86_64/airootfs pacman -Ss amdgpu 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
+              syncPkgs += '\n';
+              syncPkgs += cp.execSync('arch-chroot build/work/x86_64/airootfs pacman -Ss firefox 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
+            } catch (e) { syncPkgs = '(pacman -Ss failed: ' + String(e.message) + ')'; }
+
             const tail = buildLog;
             const body = [
               '## NewYear OS CI run diagnostics',
@@ -107,6 +120,16 @@ jobs:
               `**Ref:** \`${process.env.GITHUB_REF}\``,
               `**Event:** \`${process.env.GITHUB_EVENT_NAME}\``,
               `**Generated:** ${new Date().toISOString()}`,
+              '',
+              '### Manual chroot pacman -Sy',
+              '```',
+              syncOut.trim(),
+              '```',
+              '',
+              '### pacman -Ss amdgpu / firefox',
+              '```',
+              syncPkgs.trim(),
+              '```',
               '',
               '### Workspace listing (build/)',
               '```',
@@ -145,6 +168,16 @@ jobs:
                 '```',
                 String(err && err.message ? err.message : err),
                 String(err && err.response ? JSON.stringify(err.response.data) : ''),
+                '```',
+                '',
+                '### Manual chroot pacman -Sy',
+                '```',
+                syncOut.trim(),
+                '```',
+                '',
+                '### pacman -Ss amdgpu / firefox',
+                '```',
+                syncPkgs.trim(),
                 '```',
                 '',
                 '### Full build log',

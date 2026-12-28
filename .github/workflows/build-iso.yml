@@ -81,7 +81,7 @@ jobs:
           echo "=== Built ISO ==="
           ls -lh "${out_dir}"
 
-      - name: Report build failure (auto-diagnostic issue)
+      - name: Report build failure (auto-diagnostic)
         if: failure()
         run: |
           set -euo pipefail
@@ -90,30 +90,49 @@ jobs:
             echo "::error::No build log found at ${log_file}"
             exit 0
           fi
-          # Build a GitHub issue body with the tail of the build log so the
-          # real failure reason is readable from the API (logs/artifacts are
-          # not reachable from outside the Actions infra).
+
+          # Diagnostics: the Actions log/artifact hosts are not reachable from
+          # outside Actions infra, so push the tail of the build log into the
+          # repo (Contents API, api.github.com) and also try to open an issue.
+          mkdir -p diagnostics
           {
             echo "## NewYear OS CI build failed (auto-diagnostic)"
             echo ""
             echo "**Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "**Commit:** \`${GITHUB_SHA}\`"
-            echo "**Branch/ref:** \`${GITHUB_REF}\`"
+            echo "**Ref:** \`${GITHUB_REF}\`"
+            echo "**Generated:** $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo ""
-            echo "### Build log tail (last 200 lines)"
+            echo "### Build log tail (last 250 lines)"
             echo ""
             echo '```'
-            tail -n 200 "${log_file}"
+            tail -n 250 "${log_file}"
             echo '```'
-          } > /tmp/issue_body.md
+          } > diagnostics/build-last.log
 
-          curl -sS -X POST \
+          # Push the diagnostic log to the repo so it can be read via the API.
+          content_b64=$(base64 -w0 diagnostics/build-last.log)
+          payload=$(jq -n --arg msg "ci: diagnostic build log (run ${GITHUB_RUN_ID})" \
+                       --arg content "${content_b64}" \
+                       --arg branch "${GITHUB_REF_NAME}" \
+                       '{message:$msg, content:$content, branch:$branch}')
+          curl --fail -sS -X PUT \
+            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -d "${payload}" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/diagnostics/build-last.log" \
+            && echo "::notice::Diagnostic log pushed to diagnostics/build-last.log" \
+            || echo "::warning::Could not push diagnostic log to repo"
+
+          # Also attempt a diagnostic issue.
+          curl --fail -sS -X POST \
             -H "Authorization: Bearer ${GITHUB_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
             -F "title=[CI] NewYear OS ISO build failed (run ${GITHUB_RUN_ID})" \
-            -F "body=@/tmp/issue_body.md" \
-            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/issues"
-          echo ""
+            -F "body=@diagnostics/build-last.log" \
+            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/issues" \
+            && echo "::notice::Diagnostic issue created" \
+            || echo "::warning::Could not create diagnostic issue"
 
       - name: Upload build log artifact (always, for debugging)
         if: always()

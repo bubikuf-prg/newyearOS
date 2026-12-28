@@ -37,6 +37,22 @@ if [ -e /usr/share/zoneinfo/Europe/Moscow ]; then
 fi
 
 # ------------------------------------------------------------------
+# 2b. Pacman mirrors — Russian mirrors first (Krasnodar Krai / South Russia),
+#     official Arch mirrors as fallback. The build chroot used reliable
+#     mirrors (see the profile overlay); we switch the installed system to
+#     the user's regional mirrors for faster updates.
+# ------------------------------------------------------------------
+mkdir -p /etc/pacman.d
+cat >/etc/pacman.d/mirrorlist <<'EOF'
+# NewYear OS — user mirror list (Russian mirrors first)
+Server = https://mirror.yandex.ru/mirrors/archlinux/$repo/os/$arch
+Server = https://mirror.fedorina.com/archlinux/$repo/os/$arch
+Server = https://mirror.pnl.ru/archlinux/$repo/os/$arch
+Server = https://geo.dl.archlinux.org/$repo/os/$arch
+Server = https://archlinux.org/mirrors/$repo/os/$arch
+EOF
+
+# ------------------------------------------------------------------
 # 3. Default user + KDE autologin (root stays passwordless for live ISO)
 # ------------------------------------------------------------------
 if ! id "newyear" >/dev/null 2>&1; then

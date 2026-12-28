@@ -101,15 +101,19 @@ jobs:
             // Run a manual pacman sync against the chroot using the host pacman
             // (-r) and the same generated config pacstrap uses, to see the real
             // database sync errors (the mkarchiso log hides them).
+            let pacVer = '';
+            try { pacVer = cp.execSync('pacman --version 2>&1').toString().trim(); } catch (e) { pacVer = '(version failed)'; }
+            let isoConf = '';
+            try { isoConf = fs.readFileSync('build/work/iso.pacman.conf', 'utf8'); } catch (e) { isoConf = '(build/work/iso.pacman.conf not found)'; }
             let syncOut = '';
             try {
-              syncOut += cp.execSync('pacman -r build/work/x86_64/airootfs -C build/work/iso.pacman.conf -Sy -v 2>&1 || true', {maxBuffer: 16*1024*1024}).toString();
+              syncOut += cp.execSync('pacman -r build/work/x86_64/airootfs --config build/work/iso.pacman.conf -Sy -v 2>&1 || true', {maxBuffer: 16*1024*1024}).toString();
             } catch (e) { syncOut = '(pacman -r sync failed: ' + String(e.message) + ')'; }
             let syncPkgs = '';
             try {
-              syncPkgs += cp.execSync('pacman -r build/work/x86_64/airootfs -C build/work/iso.pacman.conf -Ss amdgpu 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
+              syncPkgs += cp.execSync('pacman -r build/work/x86_64/airootfs --config build/work/iso.pacman.conf -Ss amdgpu 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
               syncPkgs += '\n';
-              syncPkgs += cp.execSync('pacman -r build/work/x86_64/airootfs -C build/work/iso.pacman.conf -Ss firefox 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
+              syncPkgs += cp.execSync('pacman -r build/work/x86_64/airootfs --config build/work/iso.pacman.conf -Ss firefox 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
             } catch (e) { syncPkgs = '(pacman -r -Ss failed: ' + String(e.message) + ')'; }
 
             const tail = buildLog;
@@ -121,6 +125,12 @@ jobs:
               `**Ref:** \`${process.env.GITHUB_REF}\``,
               `**Event:** \`${process.env.GITHUB_EVENT_NAME}\``,
               `**Generated:** ${new Date().toISOString()}`,
+              `**Pacman:** \`${pacVer}\``,
+              '',
+              '### Generated iso.pacman.conf',
+              '```',
+              isoConf.trim(),
+              '```',
               '',
               '### Manual chroot pacman -Sy',
               '```',
@@ -163,15 +173,21 @@ jobs:
                 '',
                 `**Run:** ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
                 `**Commit:** \`${process.env.GITHUB_SHA}\``,
-                `**Ref:** \`${process.env.GITHUB_REF}\``,
-                '',
-                '### Push error',
-                '```',
-                String(err && err.message ? err.message : err),
-                String(err && err.response ? JSON.stringify(err.response.data) : ''),
-                '```',
-                '',
-                '### Manual chroot pacman -Sy',
+              `**Ref:** \`${process.env.GITHUB_REF}\``,
+              `**Pacman:** \`${pacVer}\``,
+              '',
+              '### Generated iso.pacman.conf',
+              '```',
+              isoConf.trim(),
+              '```',
+              '',
+              '### Push error',
+              '```',
+              String(err && err.message ? err.message : err),
+              String(err && err.response ? JSON.stringify(err.response.data) : ''),
+              '```',
+              '',
+              '### Manual chroot pacman -Sy',
                 '```',
                 syncOut.trim(),
                 '```',

@@ -85,14 +85,12 @@ wine-staging                # Windows game compatibility (provides wine)
 firefox
 thunderbird
 libreoffice
-libreoffice-fresh
 gimp
 obs-studio                 # streaming / recording
 vlc
 audacity
 kdenlive
 kolourpaint
-abook
 
 # --- Communication / Social ---
 discord

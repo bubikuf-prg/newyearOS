@@ -116,6 +116,15 @@ jobs:
               syncPkgs += cp.execSync('pacman -r build/work/x86_64/airootfs --config build/work/iso.pacman.conf -Ss firefox 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
             } catch (e) { syncPkgs = '(pacman -r -Ss failed: ' + String(e.message) + ')'; }
 
+            // Also test the host sync directly to see if the extra DB completes
+            // on the host (same network) vs only failing inside the chroot.
+            let hostSync = '';
+            try { hostSync = cp.execSync('pacman -Sy --noconfirm 2>&1 || true', {maxBuffer: 16*1024*1024}).toString(); }
+            catch (e) { hostSync = '(host pacman -Sy failed: ' + String(e.message) + ')'; }
+            let hostPkgs = '';
+            try { hostPkgs = cp.execSync('pacman -Ss amdgpu 2>&1 || true', {maxBuffer: 8*1024*1024}).toString(); }
+            catch (e) { hostPkgs = '(host pacman -Ss failed: ' + String(e.message) + ')'; }
+
             const tail = buildLog;
             const body = [
               '## NewYear OS CI run diagnostics',
@@ -137,9 +146,19 @@ jobs:
               syncOut.trim(),
               '```',
               '',
-              '### pacman -Ss amdgpu / firefox',
+              '### pacman -Ss amdgpu / firefox (chroot)',
               '```',
               syncPkgs.trim(),
+              '```',
+              '',
+              '### Host pacman -Sy (direct)',
+              '```',
+              hostSync.trim(),
+              '```',
+              '',
+              '### Host pacman -Ss amdgpu',
+              '```',
+              hostPkgs.trim(),
               '```',
               '',
               '### Workspace listing (build/)',
@@ -192,16 +211,26 @@ jobs:
                 syncOut.trim(),
                 '```',
                 '',
-                '### pacman -Ss amdgpu / firefox',
-                '```',
-                syncPkgs.trim(),
-                '```',
-                '',
-                '### Full build log',
-                '```',
-                tail,
-                '```',
-              ].join('\n');
+              '### pacman -Ss amdgpu / firefox (chroot)',
+              '```',
+              syncPkgs.trim(),
+              '```',
+              '',
+              '### Host pacman -Sy (direct)',
+              '```',
+              hostSync.trim(),
+              '```',
+              '',
+              '### Host pacman -Ss amdgpu',
+              '```',
+              hostPkgs.trim(),
+              '```',
+              '',
+              '### Full build log',
+              '```',
+              tail,
+              '```',
+            ].join('\n');
               await github.rest.issues.create({
                 owner: context.repo.owner,
                 repo: context.repo.repo,

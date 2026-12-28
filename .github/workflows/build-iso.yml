@@ -125,12 +125,14 @@ jobs:
             try { hostPkgs = cp.execSync('pacman -Ss amdgpu 2>&1 || true', {maxBuffer: 8*1024*1024}).toString(); }
             catch (e) { hostPkgs = '(host pacman -Ss failed: ' + String(e.message) + ')'; }
 
-            // Test whether the extra DB can be downloaded reliably with wget
-            // (pacman's own download appears to be interrupted for the large DB).
+            // Test whether the extra DB can be downloaded reliably (pacman's
+            // own download appears to be interrupted for the large DB).
             let dlTest = '';
             try {
-              dlTest = cp.execSync('wget -O /tmp/extra.db https://geo.mirror.pkgbuild.com/extra/os/x86_64/extra.db 2>&1; echo "---"; ls -l /tmp/extra.db 2>&1', {maxBuffer: 8*1024*1024}).toString();
-            } catch (e) { dlTest = '(wget failed: ' + String(e.message) + ')'; }
+              dlTest = cp.execSync('curl -fSL -o /tmp/extra.db https://geo.mirror.pkgbuild.com/extra/os/x86_64/extra.db 2>&1 || true; echo "---"; ls -l /tmp/extra.db 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
+            } catch (e) {
+              dlTest = '(curl failed: ' + String(e.message) + (e.stderr ? '\n' + e.stderr.toString() : '') + ')';
+            }
 
             const tail = buildLog;
             const body = [

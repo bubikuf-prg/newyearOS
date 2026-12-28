@@ -121,14 +121,46 @@ jobs:
 
             const content = Buffer.from(body).toString('base64');
             const branch = process.env.GITHUB_REF.replace('refs/heads/', '');
-            await github.rest.repos.createOrUpdateFileContents({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              path: 'diagnostics/build-last.log',
-              message: `ci: diagnostic snapshot (run ${process.env.GITHUB_RUN_ID})`,
-              content: content,
-              branch: branch,
-            });
+            try {
+              await github.rest.repos.createOrUpdateFileContents({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                path: 'diagnostics/build-last.log',
+                message: `ci: diagnostic snapshot (run ${process.env.GITHUB_RUN_ID})`,
+                content: content,
+                branch: branch,
+              });
+              console.log('DIAG_PUSH_OK');
+            } catch (err) {
+              // If the file push fails, fall back to a diagnostic issue so the
+              // real error and log tail are still readable via the API.
+              const detail = [
+                '## NewYear OS CI build diagnostics (push failed)',
+                '',
+                `**Run:** ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+                `**Commit:** \`${process.env.GITHUB_SHA}\``,
+                `**Ref:** \`${process.env.GITHUB_REF}\``,
+                '',
+                '### Push error',
+                '```',
+                String(err && err.message ? err.message : err),
+                String(err && err.response ? JSON.stringify(err.response.data) : ''),
+                '```',
+                '',
+                '### Build log (last 300 lines, if present)',
+                '```',
+                tail,
+                '```',
+              ].join('\n');
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `[CI] NewYear OS diagnostic (push failed, run ${process.env.GITHUB_RUN_ID})`,
+                body: detail,
+              });
+              console.log('DIAG_PUSH_FAILED_ISSUE_CREATED');
+              throw err;
+            }
 
       - name: Upload build log artifact (always, for debugging)
         if: always()

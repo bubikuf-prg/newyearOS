@@ -81,58 +81,58 @@ jobs:
           echo "=== Built ISO ==="
           ls -lh "${out_dir}"
 
-      - name: Report build failure (auto-diagnostic)
-        if: failure()
+      - name: Capture diagnostics (always)
+        if: always()
         run: |
           set -euo pipefail
-          log_file="build/output/build.log"
-          if [[ ! -f "${log_file}" ]]; then
-            echo "::error::No build log found at ${log_file}"
-            exit 0
-          fi
-
-          # Diagnostics: the Actions log/artifact hosts are not reachable from
-          # outside Actions infra, so push the tail of the build log into the
-          # repo (Contents API, api.github.com) and also try to open an issue.
           mkdir -p diagnostics
+
+          # The Actions log/artifact hosts are unreachable from outside
+          # Actions infra, so capture a full diagnostic snapshot into the repo
+          # (Contents API, api.github.com) where it can be read back.
           {
-            echo "## NewYear OS CI build failed (auto-diagnostic)"
+            echo "## NewYear OS CI run diagnostics"
             echo ""
             echo "**Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo "**Commit:** \`${GITHUB_SHA}\`"
             echo "**Ref:** \`${GITHUB_REF}\`"
+            echo "**Event:** \`${GITHUB_EVENT_NAME}\`"
             echo "**Generated:** $(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo ""
-            echo "### Build log tail (last 250 lines)"
+            echo "### Environment"
+            echo "- GITHUB_TOKEN set: ${GITHUB_TOKEN:+yes}${GITHUB_TOKEN:-NO}"
+            echo "- GITHUB_API_URL: \`${GITHUB_API_URL:-unset}\`"
+            echo "- GITHUB_REPOSITORY: \`${GITHUB_REPOSITORY:-unset}\`"
+            echo "- GITHUB_REF_NAME: \`${GITHUB_REF_NAME:-unset}\`"
+            echo "- pwd: $(pwd)"
             echo ""
+            echo "### Workspace listing (build/)"
             echo '```'
-            tail -n 250 "${log_file}"
+            ls -la build 2>&1 || echo "(no build dir)"
+            ls -la build/output 2>&1 || echo "(no build/output)"
+            echo '```'
+            echo ""
+            echo "### Build log (last 300 lines, if present)"
+            echo '```'
+            if [[ -f build/output/build.log ]]; then
+              tail -n 300 build/output/build.log
+            else
+              echo "(build/output/build.log not found)"
+            fi
             echo '```'
           } > diagnostics/build-last.log
 
-          # Push the diagnostic log to the repo so it can be read via the API.
           content_b64=$(base64 -w0 diagnostics/build-last.log)
-          payload=$(jq -n --arg msg "ci: diagnostic build log (run ${GITHUB_RUN_ID})" \
-                       --arg content "${content_b64}" \
-                       --arg branch "${GITHUB_REF_NAME}" \
-                       '{message:$msg, content:$content, branch:$branch}')
           curl --fail -sS -X PUT \
             -H "Authorization: Bearer ${GITHUB_TOKEN}" \
             -H "Accept: application/vnd.github+json" \
-            -d "${payload}" \
+            -d "$(jq -n --arg msg "ci: diagnostic snapshot (run ${GITHUB_RUN_ID})" \
+                       --arg content "${content_b64}" \
+                       --arg branch "${GITHUB_REF_NAME}" \
+                       '{message:$msg, content:$content, branch:$branch}')" \
             "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/contents/diagnostics/build-last.log" \
-            && echo "::notice::Diagnostic log pushed to diagnostics/build-last.log" \
-            || echo "::warning::Could not push diagnostic log to repo"
-
-          # Also attempt a diagnostic issue.
-          curl --fail -sS -X POST \
-            -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -F "title=[CI] NewYear OS ISO build failed (run ${GITHUB_RUN_ID})" \
-            -F "body=@diagnostics/build-last.log" \
-            "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/issues" \
-            && echo "::notice::Diagnostic issue created" \
-            || echo "::warning::Could not create diagnostic issue"
+            && echo "::notice::Diagnostic snapshot pushed" \
+            || echo "::warning::Could not push diagnostic snapshot"
 
       - name: Upload build log artifact (always, for debugging)
         if: always()

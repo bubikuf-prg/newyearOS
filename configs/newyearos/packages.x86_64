@@ -1,0 +1,152 @@
+# ============================================================
+# NewYear OS — package list (x86_64)
+# KDE Plasma desktop + gaming stack, optimized for:
+#   - AMD Radeon RX 580 (Polaris, GCN4) -> amdgpu + Mesa/RADV Vulkan
+#   - Intel Xeon X99 (LGA2011-3)        -> intel-ucode
+# Leaning towards gaming, but includes a full work/office set.
+# ============================================================
+
+# --- Base system & installer ---
+base
+arch-install-scripts
+archinstall
+mkinitcpio
+mkinitcpio-archiso
+mkinitcpio-nfs-utils
+sudo
+openssh
+pacman-mirrorlist
+ca-certificates
+
+# --- Kernel, firmware & microcode ---
+linux
+linux-firmware
+linux-firmware-amd-gpu      # RX 580 (Polaris) device firmware
+linux-firmware-intel-i915
+intel-ucode                 # Intel Xeon X99 CPU microcode
+amd-ucode
+
+# --- Graphics: AMD RX 580 ---
+amdgpu                      # AMD GPU kernel driver (RX 580 / Polaris)
+xf86-video-amdgpu           # Xorg driver fallback
+mesa                       # graphics stack (GL + Vulkan drivers)
+lib32-mesa                  # 32-bit GL for games / Wine
+vulkan-radeon               # RADV Vulkan driver for AMD
+vulkan-tools                # vulkaninfo / vulkan validation (debug)
+glxinfo                     # glxinfo (debug GL)
+eglinfo
+mesa-vulkan-drivers
+
+# --- Desktop: KDE Plasma ---
+kde-plasma-desktop
+kde-baseapps
+kde-cli-tools
+kde-konsole
+kde-wallpapers-breeze
+kde-wallpapers
+sddm-kde
+plasma-desktop-integration
+plasma-browser-integration
+kde-decor-breeze
+kcolorschemes
+
+# --- Networking / Bluetooth ---
+NetworkManager
+NetworkManager-wifi
+bluez
+bluez-tools
+wpa_supplicant
+iw
+rfkill
+avahi
+nfs-utils
+cifs-utils
+
+# --- Audio ---
+pipewire
+pipewire-alsa
+pipewire-pulse
+pipewire-jack
+wireplumber
+pulseaudio
+pulseaudio-alsa
+alsa-plugins-pulseaudio
+alsa-utils
+pavucontrol
+
+# --- Gaming stack ---
+steam                      # Steam client
+protonup-ng                # ProtonUp-Qt (GE-Proton, etc.)
+lutris                     # non-Steam game launcher
+gamemode                   # Feral GameMode (perf governor)
+wine                      # Windows game compatibility
+wine-staging
+
+# --- Work / Office ---
+firefox
+thunderbird
+libreoffice
+libreoffice-fresh
+gimp
+obs-studio                 # streaming / recording
+vlc
+audacity
+kdenlive
+kolourpaint
+abook
+
+# --- Communication / Social ---
+discord
+telegram-desktop
+flatpak
+flatpak-xdg-backend
+
+# --- Utilities & maintenance ---
+git
+curl
+wget
+rsync
+unzip
+cpio
+pciutils
+usbutils
+lsblk
+lm_sensors
+smartmontools
+dmidecode
+hwdata
+neofetch
+fastfetch
+htop
+tmux
+vim
+neovim
+zsh
+man-db
+man-pages
+lsof
+rclone
+xclip
+xsel
+
+# --- Boot loaders & rescue tools (keeps ISO a capable installer) ---
+grub
+syslinux
+edk2-shell
+efibootmgr
+parted
+gparted
+squashfs-tools
+dosfstools
+e2fsprogs
+xfsprogs
+btrfs-progs
+mtools
+mdadm
+lvm2
+cryptsetup
+nvme-cli
+nmap
+tcpdump
+memtest86+
+memtest86+-efi

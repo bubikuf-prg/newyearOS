@@ -56,13 +56,26 @@ jobs:
 
           # mkarchiso must run as root; the archlinux container is root.
           # Build the ISO from our custom profile. Capture full output to a
-          # log file so we can inspect it even if the step fails.
+          # log file; if the build fails, emit the tail as ::error:: annotations
+          # so the real failure reason is visible in the run summary/API.
+          log_file="${out_dir}/build.log"
+          set +e
           ./archiso/mkarchiso \
             -o "${out_dir}/" \
             -w "${work_dir}/" \
             -m iso \
             -v \
-            configs/newyearos 2>&1 | tee "${out_dir}/build.log"
+            configs/newyearos 2>&1 | tee "${log_file}"
+          rc=${PIPESTATUS[0]}
+          set -e
+
+          if (( rc != 0 )); then
+            echo "::error::mkarchiso failed with exit code ${rc}. Build log tail:"
+            tail -n 120 "${log_file}" | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "${rc}"
+          fi
 
           echo "=== Built ISO ==="
           ls -lh "${out_dir}"

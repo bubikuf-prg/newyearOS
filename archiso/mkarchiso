@@ -496,6 +496,12 @@ INSTALL_CONF
     _unshare cp -a "${_host_db}/sync/." "${_chroot_db}/sync/"
     echo "=== DIAG: chroot sync dir after copy ==="
     _unshare ls -la "${_chroot_db}/sync/" 2>&1 || true
+    echo "=== DIAG: pacman -r -Ss amdgpu (does chroot DB load?) ==="
+    env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Ss amdgpu 2>&1 | head -5 || true
+    echo "=== DIAG: pacman -r --dbpath HOSTDB -Ss amdgpu (is dbpath prefixed?) ==="
+    env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath "${_host_db}" -Ss amdgpu 2>&1 | head -5 || true
+    echo "=== DIAG: chroot local DB dir ==="
+    _unshare ls -la "${_chroot_db}/local/" 2>&1 | head -5 || true
 
     # Step 3: install packages into the chroot using the populated chroot DB.
     # No -Sy: the chroot sync DB is already populated. -S resolves from it.

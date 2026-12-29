@@ -429,19 +429,45 @@ INSTALL_CONF
         "${pacstrap_dir}/var/cache/pacman/pkg" \
         "${pacstrap_dir}/var/log"
 
-    # Generate a clean install config for the host pacman -r -S run.
-    # NO XferCommand (host uses built-in downloader for packages). SigLevel=
-    # Required DatabaseOptional tolerates 404 on .db.sig. Explicit Server lines
-    # point to the reliable geo mirror (the chroot's mirrorlist has mirrors
-    # that fail DNS in CI). DBPath/CacheDir commented out so pacman uses
-    # defaults, which with -r are prefixed by the chroot root.
+    # Generate configs:
+    #  (a) host-sync config (SigLevel=Never, geo mirror) for the HOST `pacman
+    #      -Sy` DB sync. SigLevel=Never guarantees pacman loads the downloaded
+    #      .db into the sync dir (verified: without it the "updating" step is
+    #      skipped and the DB never lands).
+    #  (b) install config for the chroot `pacman -r -S` run (SigLevel=Never,
+    #      geo mirror). No -Sy: the chroot sync DB is populated from the host.
+    local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
+    local _host_sync_conf="${work_dir}/${buildmode}.hostsync.pacman.conf"
+    local _chroot_db="${pacstrap_dir}/var/lib/pacman"
+
+    # Create pacman directories in the chroot (pacstrap normally does this).
+    _unshare install -d -m 0755 -o 0 -g 0 \
+        "${_chroot_db}" \
+        "${_chroot_db}/sync" \
+        "${pacstrap_dir}/var/cache/pacman/pkg" \
+        "${pacstrap_dir}/var/log"
+
+    cat > "${_host_sync_conf}" <<'HOSTSYNC_CONF'
+[options]
+Architecture = auto
+ParallelDownloads = 1
+SigLevel = Never
+LocalFileSigLevel = Never
+
+[core]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+
+[extra]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+HOSTSYNC_CONF
+
     cat > "${_install_conf}" <<'INSTALL_CONF'
 [options]
 Architecture = auto
 HoldPkg = pacman glibc
 ParallelDownloads = 1
-SigLevel = Required DatabaseOptional
-LocalFileSigLevel = Optional
+SigLevel = Never
+LocalFileSigLevel = Never
 
 [core]
 Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
@@ -450,24 +476,26 @@ Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 INSTALL_CONF
 
-    # Step 1: sync the DB on the HOST (default host config + pinned mirrorlist).
+    # Step 1: sync the DB on the HOST into a temporary host DB dir.
+    local _host_db="${work_dir}/hostpacman"
+    _unshare install -d -m 0755 -o 0 -g 0 "${_host_db}/sync"
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -Sy >/dev/null
+        env -u TMPDIR pacman --config "${_host_sync_conf}" --dbpath "${_host_db}" -Sy >/dev/null
     else
-        env -u TMPDIR pacman -Sy
+        env -u TMPDIR pacman --config "${_host_sync_conf}" --dbpath "${_host_db}" -Sy
     fi
 
-    # Step 2: install packages into the chroot using the HOST-synced DB.
-    # --dbpath /var/lib/pacman points pacman at the host DB (synced in step 1,
-    # verified working: host `pacman -Ss` resolved packages from it). Packages
-    # download via the built-in downloader into the chroot cache (CacheDir is
-    # prefixed by -r). No -Sy: the DB is already synced, so -S resolves from it.
-    # Copying the DB into the chroot DBPath and using `pacman -r -S` FAILED:
-    # pacman did not load the chroot DB, yielding "target not found".
+    # Step 2: copy the synced host DB into the chroot DBPath so the chroot
+    # pacman resolves packages from it.
+    _unshare cp -a "${_host_db}/sync/." "${_chroot_db}/sync/"
+
+    # Step 3: install packages into the chroot using the populated chroot DB.
+    # No -Sy: the chroot sync DB is already populated. -S resolves from it.
+    # Packages download via the built-in downloader into the chroot cache.
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath /var/lib/pacman -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath /var/lib/pacman -S --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)

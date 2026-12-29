@@ -1,0 +1,330 @@
+name: Build NewYear OS ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  # Allow manual rebuild from the Actions tab without a push
+  schedule:
+    - cron: "0 3 * * 0"   # weekly rebuild (Sundays 03:00 UTC)
+
+permissions:
+  contents: write   # needed to create/update GitHub Releases
+  issues: write    # needed to auto-report build failures with the log tail
+
+jobs:
+  build:
+    name: Build ISO (x86_64)
+    runs-on: ubuntu-latest
+    container:
+      image: archlinux:latest
+      options: --privileged
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          pacman -Sy --needed --noconfirm \
+            arch-install-scripts \
+            bash \
+            dosfstools \
+            e2fsprogs \
+            gnupg \
+            grub \
+            jq \
+            libarchive \
+            libisoburn \
+            mtools \
+            openssl \
+            squashfs-tools \
+            zsync \
+            coreutils \
+            util-linux \
+            file \
+            xz \
+            zstd
+          # Ensure a clean pacman cache/db state for the build
+          pacman -Scc --noconfirm || true
+
+      - name: Pin reliable Arch mirrors
+        run: |
+          # mkarchiso expands `Include = /etc/pacman.d/mirrorlist` from the
+          # HOST mirrorlist when generating iso.pacman.conf. The default
+          # archlinux:latest mirrors include fastly.mirror.pkgbuild.com, which
+          # returns 404 for .db files; with XferCommand's `-f` that makes
+          # pacman abort the sync before "updating database", leaving the
+          # chroot DB empty and causing "target not found" for every extra/
+          # package. Pin reliable mirrors that serve .db files correctly.
+          cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak || true
+          printf '%s\n' \
+            'Server = https://geo.dl.archlinux.org/$repo/os/$arch' \
+            'Server = https://archlinux.org/mirrors/$repo/os/$arch' \
+            'Server = https://mirror.math.princeton.edu/pub/archlinux/$repo/os/$arch' \
+            'Server = https://mirror.leaseweb.com/archlinux/$repo/os/$arch' \
+            > /etc/pacman.d/mirrorlist
+          echo "=== Pinned mirrorlist ==="
+          cat /etc/pacman.d/mirrorlist
+
+      - name: Build NewYear OS ISO
+        run: |
+          set -euo pipefail
+          work_dir="$(pwd)/build/work"
+          out_dir="$(pwd)/build/output"
+          mkdir -p "${work_dir}" "${out_dir}"
+
+          # mkarchiso must run as root; the archlinux container is root.
+          # Build the ISO from our custom profile. Capture full output to a
+          # log file; if the build fails, emit the tail as ::error:: annotations
+          # so the real failure reason is visible in the run summary/API.
+          log_file="${out_dir}/build.log"
+          set +e
+          ./archiso/mkarchiso \
+            -o "${out_dir}/" \
+            -w "${work_dir}/" \
+            -m iso \
+            -v \
+            configs/newyearos 2>&1 | tee "${log_file}"
+          rc=${PIPESTATUS[0]}
+          set -e
+
+          if (( rc != 0 )); then
+            echo "::error::mkarchiso failed with exit code ${rc}. Build log tail:"
+            tail -n 120 "${log_file}" | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "${rc}"
+          fi
+
+          echo "=== Built ISO ==="
+          ls -lh "${out_dir}"
+
+      - name: Capture diagnostics (always)
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const cp = require('child_process');
+            let buildLog = '';
+            try { buildLog = fs.readFileSync('build/output/build.log', 'utf8'); }
+            catch (e) { buildLog = '(build/output/build.log not found)'; }
+            let listing = '';
+            try {
+              listing += cp.execSync('ls -la build 2>&1 || true').toString();
+              listing += '\n';
+              listing += cp.execSync('ls -la build/output 2>&1 || true').toString();
+            } catch (e) { listing = '(could not list build/)'; }
+
+            // Run a manual pacman sync against the chroot using the host pacman
+            // (-r) and the same generated config pacstrap uses, to see the real
+            // database sync errors (the mkarchiso log hides them).
+            let pacVer = '';
+            try { pacVer = cp.execSync('pacman --version 2>&1').toString().trim(); } catch (e) { pacVer = '(version failed)'; }
+            let isoConf = '';
+            try { isoConf = fs.readFileSync('build/work/iso.pacman.conf', 'utf8'); } catch (e) { isoConf = '(build/work/iso.pacman.conf not found)'; }
+            let syncOut = '';
+            try {
+              syncOut += cp.execSync('pacman -r build/work/x86_64/airootfs --config build/work/iso.pacman.conf -Sy -v 2>&1 || true', {maxBuffer: 16*1024*1024}).toString();
+            } catch (e) { syncOut = '(pacman -r sync failed: ' + String(e.message) + ')'; }
+            let syncPkgs = '';
+            try {
+              // Query the exact packages that fail during pacstrap, to see whether
+              // the manually-synced chroot DB actually contains them.
+              const pkgs = ['amdgpu','mesa','neofetch','lsblk','kde-plasma-desktop','sddm-kde','steam','gamemode','wine-staging','obs-studio','flatpak-xdg-backend','NetworkManager','alsa-plugins-pulseaudio','vulkan-radeon','breeze'];
+              for (const p of pkgs) {
+                const out = cp.execSync('pacman -r build/work/x86_64/airootfs --config build/work/iso.pacman.conf -Ss "^' + p + '$" 2>&1 || true', {maxBuffer: 8*1024*1024}).toString().trim();
+                syncPkgs += '### -Ss ^' + p + '$\n' + (out || '(NOT FOUND)') + '\n\n';
+              }
+            } catch (e) { syncPkgs = '(pacman -r -Ss failed: ' + String(e.message) + ')'; }
+
+            // Also test the host sync directly to see if the extra DB completes
+            // on the host (same network) vs only failing inside the chroot.
+            let hostSync = '';
+            try { hostSync = cp.execSync('pacman -Sy --noconfirm 2>&1 || true', {maxBuffer: 16*1024*1024}).toString(); }
+            catch (e) { hostSync = '(host pacman -Sy failed: ' + String(e.message) + ')'; }
+            let hostPkgs = '';
+            try { hostPkgs = cp.execSync('pacman -Ss amdgpu 2>&1 || true', {maxBuffer: 8*1024*1024}).toString(); }
+            catch (e) { hostPkgs = '(host pacman -Ss failed: ' + String(e.message) + ')'; }
+
+            // Test whether the extra DB can be downloaded reliably (pacman's
+            // own download appears to be interrupted for the large DB).
+            let dlTest = '';
+            try {
+              dlTest = cp.execSync('curl -fSL -o /tmp/extra.db https://geo.mirror.pkgbuild.com/extra/os/x86_64/extra.db 2>&1 || true; echo "---"; ls -l /tmp/extra.db 2>&1 || true', {maxBuffer: 8*1024*1024}).toString();
+            } catch (e) {
+              dlTest = '(curl failed: ' + String(e.message) + (e.stderr ? '\n' + e.stderr.toString() : '') + ')';
+            }
+
+            const tail = buildLog;
+            const body = [
+              '## NewYear OS CI run diagnostics',
+              '',
+              `**Run:** ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+              `**Commit:** \`${process.env.GITHUB_SHA}\``,
+              `**Ref:** \`${process.env.GITHUB_REF}\``,
+              `**Event:** \`${process.env.GITHUB_EVENT_NAME}\``,
+              `**Generated:** ${new Date().toISOString()}`,
+              `**Pacman:** \`${pacVer}\``,
+              '',
+              '### Generated iso.pacman.conf',
+              '```',
+              isoConf.trim(),
+              '```',
+              '',
+              '### Manual chroot pacman -Sy',
+              '```',
+              syncOut.trim(),
+              '```',
+              '',
+              '### pacman -Ss amdgpu / firefox (chroot)',
+              '```',
+              syncPkgs.trim(),
+              '```',
+              '',
+              '### Host pacman -Sy (direct)',
+              '```',
+              hostSync.trim(),
+              '```',
+              '',
+              '### Host pacman -Ss amdgpu',
+              '```',
+              hostPkgs.trim(),
+              '```',
+              '',
+              '### wget extra.db test',
+              '```',
+              dlTest.trim(),
+              '```',
+              '',
+              '### Workspace listing (build/)',
+              '```',
+              listing.trim(),
+              '```',
+              '',
+              '### Full build log',
+              '```',
+              tail,
+              '```',
+            ].join('\n');
+
+            const content = Buffer.from(body).toString('base64');
+            const branch = process.env.GITHUB_REF.replace('refs/heads/', '');
+            try {
+              await github.rest.repos.createOrUpdateFileContents({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                path: 'diagnostics/build-last.log',
+                message: `ci: diagnostic snapshot (run ${process.env.GITHUB_RUN_ID})`,
+                content: content,
+                branch: branch,
+              });
+              console.log('DIAG_PUSH_OK');
+            } catch (err) {
+              // If the file push fails, fall back to a diagnostic issue so the
+              // real error and full log are still readable via the API.
+              const detail = [
+                '## NewYear OS CI build diagnostics (push failed)',
+                '',
+                `**Run:** ${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+                `**Commit:** \`${process.env.GITHUB_SHA}\``,
+              `**Ref:** \`${process.env.GITHUB_REF}\``,
+              `**Pacman:** \`${pacVer}\``,
+              '',
+              '### Generated iso.pacman.conf',
+              '```',
+              isoConf.trim(),
+              '```',
+              '',
+              '### Push error',
+              '```',
+              String(err && err.message ? err.message : err),
+              String(err && err.response ? JSON.stringify(err.response.data) : ''),
+              '```',
+              '',
+              '### Manual chroot pacman -Sy',
+                '```',
+                syncOut.trim(),
+                '```',
+                '',
+              '### pacman -Ss amdgpu / firefox (chroot)',
+              '```',
+              syncPkgs.trim(),
+              '```',
+              '',
+              '### Host pacman -Sy (direct)',
+              '```',
+              hostSync.trim(),
+              '```',
+              '',
+              '### Host pacman -Ss amdgpu',
+              '```',
+              hostPkgs.trim(),
+              '```',
+              '',
+              '### wget extra.db test',
+              '```',
+              dlTest.trim(),
+              '```',
+              '',
+              '### Full build log',
+              '```',
+              tail,
+              '```',
+            ].join('\n');
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `[CI] NewYear OS diagnostic (push failed, run ${process.env.GITHUB_RUN_ID})`,
+                body: detail,
+              });
+              console.log('DIAG_PUSH_FAILED_ISSUE_CREATED');
+              throw err;
+            }
+
+      - name: Upload build log artifact (always, for debugging)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newyearos-build-log
+          path: build/output/build.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Compute checksums
+        run: |
+          set -euo pipefail
+          cd build/output
+          for f in *.iso; do
+            sha256sum "${f}" > "${f}.sha256"
+            md5sum    "${f}" > "${f}.md5"
+            sha512sum "${f}" > "${f}.sha512"
+          done
+          ls -lh
+
+      - name: Upload ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: newyearos-iso
+          path: |
+            build/output/*.iso
+            build/output/*.sha256
+            build/output/*.md5
+            build/output/*.sha512
+          retention-days: 30
+
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          # For tag pushes use the tag name; for manual runs use a stable "latest" tag
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
+          name: NewYear OS — ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || github.run_number }}
+          generate_release_notes: true
+          files: |
+            build/output/*.iso
+            build/output/*.sha256
+            build/output/*.md5
+            build/output/*.sha512
+          allow_updates: true

@@ -1,0 +1,10 @@
+# NewYear OS — pacman mirror list (used during the ISO build chroot sync)
+# Official Arch mirrors that are reliably reachable from the GitHub Actions
+# build environment. The end-user Russian mirrors are applied later by
+# customize_airootfs.sh so the installed system is optimized for the user.
+# Adjust on first boot with `choose-mirror` if needed.
+
+Server = https://geo.dl.archlinux.org/$repo/os/$arch
+Server = https://archlinux.org/mirrors/$repo/os/$arch
+Server = https://mirror.math.princeton.edu/pub/archlinux/$repo/os/$arch
+Server = https://mirror.leaseweb.com/archlinux/$repo/os/$arch

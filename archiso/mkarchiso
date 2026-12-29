@@ -411,15 +411,17 @@ INSTALL_CONF
     _unshare install -d -m 0755 -o 0 -g 0 "${pacstrap_dir}/etc/pacman.d"
     _unshare cp "${_install_conf}" "${pacstrap_dir}${_chroot_install_conf}"
 
-    _msg_info "Installing packages (arch-chroot --no-mount, built-in downloader)..."
-    # arch-chroot --no-mount runs pacman inside the chroot without mounting
-    # /proc /sys /dev (which fails in CI). Built-in libcurl downloader syncs
-    # the DB and downloads packages. --noconfirm avoids the libreoffice
-    # fresh/still provider prompt.
+    _msg_info "Installing packages (chroot pacman, built-in downloader)..."
+    # chroot runs pacman inside the chroot where /var/lib/pacman/ is the
+    # chroot's DB path (default, no prefix issues). Built-in libcurl downloader
+    # syncs the DB and downloads packages. SigLevel=Never avoids .db.sig 404.
+    # Use full path /usr/bin/pacman (bootstrap 'base' package provides it).
+    # chroot is preferred over arch-chroot because arch-chroot fails to mount
+    # /proc in the CI container.
     if [[ "${quiet}" = "y" ]]; then
-        _unshare arch-chroot --no-mount "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        _unshare chroot "${pacstrap_dir}" /usr/bin/pacman -C "${_chroot_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        _unshare arch-chroot --no-mount "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}"
+        _unshare chroot "${pacstrap_dir}" /usr/bin/pacman -C "${_chroot_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)
@@ -432,7 +434,7 @@ INSTALL_CONF
 
     # Clean pacman cache (pacstrap -c equivalent)
     if [[ "${_pacstrap_options[*]}" == *"-c"* ]]; then
-        _unshare arch-chroot --no-mount "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
+        _unshare chroot "${pacstrap_dir}" /usr/bin/pacman -C "${_chroot_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
     fi
 
     if [[ -v cert_list[0] ]]; then

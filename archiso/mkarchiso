@@ -384,7 +384,7 @@ _make_packages() {
         "${_chroot_db}" \
         "${_chroot_db}/sync" \
         "${pacstrap_dir}/var/cache/pacman/pkg" \
-        "${pacstrap_dir}/var/log" 2>/dev/null || true
+        "${pacstrap_dir}/var/log"
 
     # Pre-download package databases with curl into the chroot's DB directory.
     # This bypasses pacman's sync/download mechanism entirely and guarantees
@@ -395,10 +395,17 @@ _make_packages() {
     for _repo in core extra; do
         _msg_info "  Downloading ${_repo}.db..."
         if ! curl -fSL -o "${_chroot_db}/${_repo}.db" \
-            "${base_url}/${_repo}/os/x86_64/${_repo}.db" 2>/dev/null; then
+            "${base_url}/${_repo}/os/x86_64/${_repo}.db"; then
             _msg_error "Failed to download ${_repo}.db from ${base_url}." 1
         fi
+        # Verify the DB file is non-empty (curl -f should ensure this, but
+        # be defensive against truncated downloads).
+        if [[ ! -s "${_chroot_db}/${_repo}.db" ]]; then
+            _msg_error "${_repo}.db is empty or missing after download." 1
+        fi
     done
+    _msg_info "DB files in chroot:"
+    _unshare ls -la "${_chroot_db}"/*.db 2>&1 || true
 
     _msg_info "Installing packages (host pacman -r, no sync)..."
     # Use -S (not -Sy) so pacman uses the pre-downloaded local DB directly.

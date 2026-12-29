@@ -484,10 +484,18 @@ INSTALL_CONF
     else
         env -u TMPDIR pacman --config "${_host_sync_conf}" --dbpath "${_host_db}" -Sy
     fi
+    echo "=== DIAG: host sync dir after -Sy ==="
+    _unshare ls -la "${_host_db}/sync/" 2>&1 || true
+    echo "=== DIAG: host -Ss amdgpu (does DB load?) ==="
+    env -u TMPDIR pacman --config "${_host_sync_conf}" --dbpath "${_host_db}" -Ss amdgpu 2>&1 | head -5 || true
+    echo "=== DIAG: host default /var/lib/pacman/sync ==="
+    _unshare ls -la /var/lib/pacman/sync/ 2>&1 | head -10 || true
 
     # Step 2: copy the synced host DB into the chroot DBPath so the chroot
     # pacman resolves packages from it.
     _unshare cp -a "${_host_db}/sync/." "${_chroot_db}/sync/"
+    echo "=== DIAG: chroot sync dir after copy ==="
+    _unshare ls -la "${_chroot_db}/sync/" 2>&1 || true
 
     # Step 3: install packages into the chroot using the populated chroot DB.
     # No -Sy: the chroot sync DB is already populated. -S resolves from it.

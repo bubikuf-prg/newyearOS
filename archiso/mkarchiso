@@ -442,15 +442,17 @@ INSTALL_CONF
     _unshare install -d -m 0755 -o 0 -g 0 "${pacstrap_dir}/etc/pacman.d"
     _unshare cp "${_install_conf}" "${pacstrap_dir}${_chroot_install_conf}"
 
-    _msg_info "Installing packages (arch-chroot pacman -S, no sync)..."
+    _msg_info "Installing packages (chroot pacman -S, no sync)..."
     # Use -S (not -Sy) so pacman uses the pre-downloaded local DB directly.
     # --noconfirm avoids the libreoffice fresh/still provider prompt.
-    # arch-chroot runs pacman inside the chroot where /var/lib/pacman/ is the
-    # chroot's DB path (where we pre-downloaded the .db files).
+    # chroot runs pacman inside the chroot where /var/lib/pacman/ is the
+    # chroot's DB path (where we pre-downloaded the .db files). chroot is
+    # preferred over arch-chroot here because arch-chroot fails to mount
+    # /proc in the CI container (the chroot dir is not a mountpoint).
     if [[ "${quiet}" = "y" ]]; then
-        _unshare arch-chroot "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        _unshare chroot "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        _unshare arch-chroot "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
+        _unshare chroot "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)
@@ -463,7 +465,7 @@ INSTALL_CONF
 
     # Clean pacman cache (pacstrap -c equivalent)
     if [[ "${_pacstrap_options[*]}" == *"-c"* ]]; then
-        _unshare arch-chroot "${pacstrap_dir}" pacman -C "${_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
+        _unshare chroot "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
     fi
 
     if [[ -v cert_list[0] ]]; then

@@ -84,7 +84,7 @@ wine-staging                # Windows game compatibility (provides wine)
 # --- Work / Office ---
 firefox
 thunderbird
-libreoffice
+libreoffice-fresh
 gimp
 obs-studio                 # streaming / recording
 vlc

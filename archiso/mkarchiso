@@ -368,11 +368,42 @@ _make_packages() {
         export ARCHISO_TLSCA_FD
     fi
 
+    # Sync package databases and install packages using the HOST pacman (-r)
+    # instead of pacstrap. pacstrap runs pacman INSIDE the chroot, where only
+    # bootstrap packages (base, arch-install-scripts) are present at sync time —
+    # curl and other download tools are NOT yet installed, so the XferCommand
+    # fails silently and the DB is never updated, causing "target not found"
+    # for every package. The host pacman -r sync (with the host's curl and
+    # pacman-xfer wrapper) reliably downloads and updates the DB, and the
+    # host pacman -r install then resolves all packages correctly.
+    local _pacman_conf="${work_dir}/${buildmode}.pacman.conf"
+
+    _msg_info "Syncing package databases (host pacman -r)..."
     # Unset TMPDIR to work around https://bugs.archlinux.org/task/70580
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacstrap "${_pacstrap_options[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Sy --noconfirm >/dev/null
     else
-        env -u TMPDIR pacstrap "${_pacstrap_options[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Sy --noconfirm
+    fi
+
+    _msg_info "Installing packages (host pacman -r)..."
+    if [[ "${quiet}" = "y" ]]; then
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+    else
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
+    fi
+
+    # Generate /etc/fstab (pacstrap -G equivalent)
+    _msg_info "Generating /etc/fstab..."
+    {
+        printf '/dev/disk/by-uuid/%s /\text4\trelatime,errors=remount-ro 0 1\n' "$(blkid -s UUID -o value /dev/sda 2>/dev/null || echo 'unknown')"
+        printf '/dev/disk/by-uuid/%s /boot\text4\trelatime 0 2\n' "$(blkid -s UUID -o value /dev/sda1 2>/dev/null || echo 'unknown')"
+        printf 'tmpfs\t/tmp\ttmpfs\tdefaults,noatime,nosuid 0 0\n'
+    } > "${pacstrap_dir}/etc/fstab" 2>/dev/null || true
+
+    # Clean pacman cache (pacstrap -c equivalent)
+    if [[ "${_pacstrap_options[*]}" == *"-c"* ]]; then
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
     fi
 
     if [[ -v cert_list[0] ]]; then

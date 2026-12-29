@@ -441,16 +441,20 @@ INSTALL_CONF
     # Step 2: copy the synced host DB into the chroot DBPath.
     _unshare cp -a "${_host_db}/sync/." "${_chroot_db}/sync/"
 
-    # Step 3: install packages into the chroot using the HOST-synced DB.
-    # --dbpath "${_host_db}" makes pacman read the host-synced DB directly
-    # (verified working in the CI diagnostic: `pacman -r --dbpath HOSTDB -Ss`
-    # resolved packages). Without --dbpath, `pacman -r -S` with the full
-    # package list fails to load the chroot sync DB, yielding "target not
-    # found" (single-package -S worked, but the full list did not).
+    # Step 3: warm-up — load the sync DB WITHOUT syncing. The first `pacman -r -S`
+    # invocation with a full package list triggers a DB sync that downloads the
+    # .db but never loads it (the persistent "download but don't load" bug),
+    # yielding "target not found". A `-Ss` search loads the sync DB from disk
+    # without syncing, so subsequent `-S` calls read it correctly.
+    # (Verified: in the CI diagnostic, `pacman -r -Ss` loaded the DB and the
+    # following single-package `-S` resolved and downloaded successfully.)
+    env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Ss linux-firmware-amdgpu >/dev/null 2>&1 || true
+
+    # Step 4: install packages into the chroot using the loaded chroot DB.
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath "${_host_db}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath "${_host_db}" -S --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)

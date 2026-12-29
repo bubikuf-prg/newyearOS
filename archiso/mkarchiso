@@ -368,29 +368,15 @@ _make_packages() {
         export ARCHISO_TLSCA_FD
     fi
 
-    # Sync package databases and install packages using the HOST pacman (-r).
-    # pacstrap runs pacman INSIDE the chroot where only bootstrap packages are
-    # present at sync time (no curl/download tools), so the sync fails silently
-    # and the DB is never updated. The host pacman -r approach works, but its
-    # sync can leave the DB partially loaded in this CI environment. To make
-    # the build deterministic, we pre-download the package databases with curl
-    # (which reliably fetches .db files) into the chroot's pacman DB directory,
-    # then run pacman -r -S WITHOUT -Sy so it uses the local DB directly.
+    # Install packages using arch-chroot. pacstrap runs pacman inside the
+    # chroot where only bootstrap packages are present (no curl/download
+    # tools), so the XferCommand fails and the DB never syncs. We pre-download
+    # the package databases with curl (host side) into the chroot's pacman DB
+    # directory, then run pacman inside the chroot via arch-chroot using a
+    # config WITHOUT XferCommand — pacman's built-in libcurl downloader handles
+    # package downloads (the DB is already local, so no -Sy needed).
     local _pacman_conf="${work_dir}/${buildmode}.pacman.conf"
     local _chroot_db="${pacstrap_dir}/var/lib/pacman"
-
-    # pacman -r --config does not always translate the absolute DBPath/CacheDir
-    # in the config to the chroot root, so pacman looks in the host's
-    # /var/lib/pacman/ instead of the chroot's. Generate a config with explicit
-    # paths pointing into the chroot so the pre-downloaded DB is found.
-    local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
-    {
-        sed 's|^#\(DBPath\|CacheDir\|LogFile\).*|\1|' "${_pacman_conf}"
-        printf '\n[options]\n'
-        printf 'DBPath    = %s\n' "${_chroot_db}/"
-        printf 'CacheDir  = %s\n' "${pacstrap_dir}/var/cache/pacman/pkg/"
-        printf 'LogFile   = %s\n' "${pacstrap_dir}/var/log/pacman.log"
-    } > "${_install_conf}"
 
     # Create pacman directories in the chroot (pacstrap normally does this).
     _unshare install -d -m 0755 -o 0 -g 0 \
@@ -420,14 +406,47 @@ _make_packages() {
     _msg_info "DB files in chroot:"
     _unshare ls -la "${_chroot_db}"/*.db 2>&1 || true
 
-    _msg_info "Installing packages (host pacman -r, no sync)..."
+    # Generate an install config for use INSIDE the chroot. The key difference
+    # from the build config: XferCommand is commented out so pacman uses its
+    # built-in libcurl downloader (which works inside the chroot without the
+    # external curl binary). The pre-downloaded DB is used directly (-S, no -Sy).
+    # Generate a clean, minimal install config for use INSIDE the chroot.
+    # Key differences from the build config:
+    # - No XferCommand: pacman uses its built-in libcurl downloader (works
+    #   inside the chroot without the external curl binary).
+    # - Explicit Server lines pointing to the reliable geo mirror (the
+    #   chroot's mirrorlist has mirrors that fail DNS in CI).
+    # - SigLevel = Required DatabaseOptional (same as build config).
+    local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
+    cat > "${_install_conf}" <<'INSTALL_CONF'
+[options]
+Architecture = auto
+HoldPkg = pacman glibc
+ParallelDownloads = 5
+SigLevel = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+[core]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+
+[extra]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+INSTALL_CONF
+
+    # Copy the install config into the chroot so pacman can find it via -C.
+    local _chroot_install_conf="/etc/pacman.d/install.pacman.conf"
+    _unshare install -d -m 0755 -o 0 -g 0 "${pacstrap_dir}/etc/pacman.d"
+    _unshare cp "${_install_conf}" "${pacstrap_dir}${_chroot_install_conf}"
+
+    _msg_info "Installing packages (arch-chroot pacman -S, no sync)..."
     # Use -S (not -Sy) so pacman uses the pre-downloaded local DB directly.
     # --noconfirm avoids the libreoffice fresh/still provider prompt.
-    # Use the generated config with explicit chroot DBPath/CacheDir.
+    # arch-chroot runs pacman inside the chroot where /var/lib/pacman/ is the
+    # chroot's DB path (where we pre-downloaded the .db files).
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        _unshare arch-chroot "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
+        _unshare arch-chroot "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)
@@ -440,7 +459,7 @@ _make_packages() {
 
     # Clean pacman cache (pacstrap -c equivalent)
     if [[ "${_pacstrap_options[*]}" == *"-c"* ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
+        _unshare arch-chroot "${pacstrap_dir}" pacman -C "${_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
     fi
 
     if [[ -v cert_list[0] ]]; then

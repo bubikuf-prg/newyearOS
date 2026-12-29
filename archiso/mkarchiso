@@ -385,32 +385,12 @@ _make_packages() {
         "${pacstrap_dir}/var/cache/pacman/pkg" \
         "${pacstrap_dir}/var/log"
 
-    # Pre-download package databases with curl into the chroot's DB directory.
-    # curl reliably downloads .db files (verified: extra.db 8.75M fully), while
-    # pacman's built-in downloader leaves extra.db partially downloaded in this
-    # CI environment. We then run pacman -r -S (no -Sy) so it uses the local
-    # pre-downloaded DB directly without re-downloading.
-    _msg_info "Downloading package databases with curl..."
-    local _repo base_url
-    base_url="https://geo.mirror.pkgbuild.com"
-    for _repo in core extra; do
-        _msg_info "  Downloading ${_repo}.db..."
-        if ! curl -fSL -o "${_chroot_db}/${_repo}.db" \
-            "${base_url}/${_repo}/os/x86_64/${_repo}.db"; then
-            _msg_error "Failed to download ${_repo}.db from ${base_url}." 1
-        fi
-        if [[ ! -s "${_chroot_db}/${_repo}.db" ]]; then
-            _msg_error "${_repo}.db is empty or missing after download." 1
-        fi
-    done
-    _msg_info "DB files in chroot:"
-    _unshare ls -la "${_chroot_db}"/*.db 2>&1 || true
-
     # Generate a clean install config for host pacman -r.
-    # Default DBPath (commented out) so pacman -r prefixes it with the chroot
-    # root, resolving to <chroot>/var/lib/pacman/ (where we pre-downloaded
-    # the .db files). SigLevel = Never avoids .db.sig issues. No XferCommand
-    # needed (DB is already local, -S without -Sy won't download anything).
+    # XferCommand = direct curl (reliably downloads .db and .pkg files — the
+    # built-in libcurl downloader leaves extra.db partially downloaded in this
+    # CI environment). SigLevel = Never avoids .db.sig 404 issues (no signature
+    # downloads/checks). Default DBPath (commented out) so pacman -r prefixes
+    # it with the chroot root, resolving to <chroot>/var/lib/pacman/.
     local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
     cat > "${_install_conf}" <<'INSTALL_CONF'
 [options]
@@ -419,6 +399,7 @@ HoldPkg = pacman glibc
 ParallelDownloads = 5
 SigLevel = Never
 LocalFileSigLevel = Never
+XferCommand = /usr/bin/curl -L -f -o %o %u
 # DBPath, CacheDir, LogFile left at defaults — pacman -r prefixes them
 # with the chroot root, resolving to <chroot>/var/lib/pacman/ etc.
 
@@ -429,13 +410,14 @@ Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 INSTALL_CONF
 
-    _msg_info "Installing packages (host pacman -r -S, pre-downloaded DB)..."
-    # -S (no -Sy) uses the pre-downloaded local DB directly. --noconfirm
-    # avoids the libreoffice fresh/still provider prompt.
+    _msg_info "Syncing and installing packages (host pacman -r -Sy, curl XferCommand)..."
+    # -Sy syncs the DB (curl XferCommand downloads .db reliably), then -S
+    # installs. SigLevel=Never avoids .db.sig 404 issues. --noconfirm avoids
+    # the libreoffice fresh/still provider prompt.
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)

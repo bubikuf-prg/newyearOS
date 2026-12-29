@@ -368,34 +368,59 @@ _make_packages() {
         export ARCHISO_TLSCA_FD
     fi
 
-    # Install packages using pacstrap (original mkarchiso approach).
-    # The root cause of the sync failure was the XferCommand calling curl,
-    # which doesn't exist inside the chroot at sync time (only bootstrap
-    # packages are installed). Removing XferCommand lets pacman use its
-    # built-in libcurl downloader (compiled into libalpm), which works
-    # inside the chroot without external tools. SigLevel=Never avoids
-    # .db.sig 404 issues from the mirror.
-    _msg_info "Installing packages to '${pacstrap_dir}/'... (pacstrap, built-in downloader)"
+    # Install packages using arch-chroot --no-mount.
+    # pacstrap runs pacman inside the chroot where only bootstrap packages are
+    # present. The XferCommand (curl) doesn't exist in the chroot at sync time,
+    # so we use a config WITHOUT XferCommand — pacman's built-in libcurl
+    # downloader (compiled into libalpm) handles DB sync and package downloads.
+    # arch-chroot --no-mount skips the /proc /sys /dev mounting that fails in
+    # the CI container (the chroot dir is not a mountpoint). SigLevel=Never
+    # avoids .db.sig 404 issues from the mirror.
+    local _pacman_conf="${work_dir}/${buildmode}.pacman.conf"
+    local _chroot_db="${pacstrap_dir}/var/lib/pacman"
 
-    if [[ -v gpg_publickey ]]; then
-        exec {ARCHISO_GNUPG_FD}<"$gpg_publickey"
-        export ARCHISO_GNUPG_FD
-    fi
-    if [[ -v cert_list[0] ]]; then
-        exec {ARCHISO_TLS_FD}<"${cert_list[0]}"
-        export ARCHISO_TLS_FD
-    fi
-    if [[ -v cert_list[2] ]]; then
-        exec {ARCHISO_TLSCA_FD}<"${cert_list[2]}"
-        export ARCHISO_TLSCA_FD
-    fi
+    # Create pacman directories in the chroot (pacstrap normally does this).
+    _unshare install -d -m 0755 -o 0 -g 0 \
+        "${_chroot_db}" \
+        "${_chroot_db}/sync" \
+        "${pacstrap_dir}/var/cache/pacman/pkg" \
+        "${pacstrap_dir}/var/log"
 
-    _pacstrap_options=(-C "${work_dir}/${buildmode}.pacman.conf" -c -G -M -- "${pacstrap_dir}" "${buildmode_pkg_list[@]}")
-    if (( EUID != 0 )); then
-        _pacstrap_options=(-N "${_pacstrap_options[@]}")
-    fi
+    # Generate a clean install config for use INSIDE the chroot.
+    # No XferCommand: pacman uses built-in libcurl downloader. SigLevel=Never
+    # avoids .db.sig 404. Explicit Server lines point to the reliable geo
+    # mirror (the chroot's mirrorlist has mirrors that fail DNS in CI).
+    local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
+    cat > "${_install_conf}" <<'INSTALL_CONF'
+[options]
+Architecture = auto
+HoldPkg = pacman glibc
+ParallelDownloads = 1
+SigLevel = Never
+LocalFileSigLevel = Never
 
-    env -u TMPDIR pacstrap "${_pacstrap_options[@]}"
+[core]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+
+[extra]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+INSTALL_CONF
+
+    # Copy the install config into the chroot so pacman can find it via -C.
+    local _chroot_install_conf="/etc/pacman.d/install.pacman.conf"
+    _unshare install -d -m 0755 -o 0 -g 0 "${pacstrap_dir}/etc/pacman.d"
+    _unshare cp "${_install_conf}" "${pacstrap_dir}${_chroot_install_conf}"
+
+    _msg_info "Installing packages (arch-chroot --no-mount, built-in downloader)..."
+    # arch-chroot --no-mount runs pacman inside the chroot without mounting
+    # /proc /sys /dev (which fails in CI). Built-in libcurl downloader syncs
+    # the DB and downloads packages. --noconfirm avoids the libreoffice
+    # fresh/still provider prompt.
+    if [[ "${quiet}" = "y" ]]; then
+        _unshare arch-chroot --no-mount "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+    else
+        _unshare arch-chroot --no-mount "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}"
+    fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)
     _msg_info "Generating /etc/fstab..."
@@ -407,7 +432,7 @@ _make_packages() {
 
     # Clean pacman cache (pacstrap -c equivalent)
     if [[ "${_pacstrap_options[*]}" == *"-c"* ]]; then
-        env -u TMPDIR pacman --root "${pacstrap_dir}" --config "${_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
+        _unshare arch-chroot --no-mount "${pacstrap_dir}" pacman -C "${_chroot_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
     fi
 
     if [[ -v cert_list[0] ]]; then

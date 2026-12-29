@@ -396,9 +396,9 @@ _make_packages() {
 [options]
 Architecture = auto
 HoldPkg = pacman glibc
-ParallelDownloads = 5
-SigLevel = Required DatabaseOptional
-LocalFileSigLevel = Optional
+ParallelDownloads = 1
+SigLevel = Never
+LocalFileSigLevel = Never
 # DBPath, CacheDir, LogFile left at defaults — pacman -r prefixes them
 # with the chroot root, resolving to <chroot>/var/lib/pacman/ etc.
 

@@ -51,18 +51,17 @@ jobs:
       - name: Pin reliable Arch mirrors
         run: |
           # mkarchiso expands `Include = /etc/pacman.d/mirrorlist` from the
-          # HOST mirrorlist when generating iso.pacman.conf. The default
-          # archlinux:latest mirrors include fastly.mirror.pkgbuild.com, which
-          # returns 404 for .db files; with XferCommand's `-f` that makes
-          # pacman abort the sync before "updating database", leaving the
-          # chroot DB empty and causing "target not found" for every extra/
-          # package. Pin reliable mirrors that serve .db files correctly.
+          # HOST mirrorlist when generating iso.pacman.conf. Multiple mirrors
+          # cause problems: any mirror that returns 404 for .db/.sig files,
+          # combined with XferCommand's `-f` (curl exits 22), makes pacman
+          # abort the sync before the "updating database" step — leaving the
+          # chroot DB empty/stale and causing "target not found" for packages
+          # that DO exist in the downloaded DB. geo.mirror.pkgbuild.com serves
+          # all .db/.sig/.pkg files reliably (verified: extra.db downloads
+          # fully with no 404), so pin it as the sole mirror.
           cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak || true
           printf '%s\n' \
-            'Server = https://geo.dl.archlinux.org/$repo/os/$arch' \
-            'Server = https://archlinux.org/mirrors/$repo/os/$arch' \
-            'Server = https://mirror.math.princeton.edu/pub/archlinux/$repo/os/$arch' \
-            'Server = https://mirror.leaseweb.com/archlinux/$repo/os/$arch' \
+            'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' \
             > /etc/pacman.d/mirrorlist
           echo "=== Pinned mirrorlist ==="
           cat /etc/pacman.d/mirrorlist

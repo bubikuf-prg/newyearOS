@@ -379,6 +379,19 @@ _make_packages() {
     local _pacman_conf="${work_dir}/${buildmode}.pacman.conf"
     local _chroot_db="${pacstrap_dir}/var/lib/pacman"
 
+    # pacman -r --config does not always translate the absolute DBPath/CacheDir
+    # in the config to the chroot root, so pacman looks in the host's
+    # /var/lib/pacman/ instead of the chroot's. Generate a config with explicit
+    # paths pointing into the chroot so the pre-downloaded DB is found.
+    local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
+    {
+        sed 's|^#\(DBPath\|CacheDir\|LogFile\).*|\1|' "${_pacman_conf}"
+        printf '\n[options]\n'
+        printf 'DBPath    = %s\n' "${_chroot_db}/"
+        printf 'CacheDir  = %s\n' "${pacstrap_dir}/var/cache/pacman/pkg/"
+        printf 'LogFile   = %s\n' "${pacstrap_dir}/var/log/pacman.log"
+    } > "${_install_conf}"
+
     # Create pacman directories in the chroot (pacstrap normally does this).
     _unshare install -d -m 0755 -o 0 -g 0 \
         "${_chroot_db}" \
@@ -410,10 +423,11 @@ _make_packages() {
     _msg_info "Installing packages (host pacman -r, no sync)..."
     # Use -S (not -Sy) so pacman uses the pre-downloaded local DB directly.
     # --noconfirm avoids the libreoffice fresh/still provider prompt.
+    # Use the generated config with explicit chroot DBPath/CacheDir.
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)
@@ -426,7 +440,7 @@ _make_packages() {
 
     # Clean pacman cache (pacstrap -c equivalent)
     if [[ "${_pacstrap_options[*]}" == *"-c"* ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
     fi
 
     if [[ -v cert_list[0] ]]; then

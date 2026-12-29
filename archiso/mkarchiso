@@ -379,11 +379,15 @@ _make_packages() {
     local _chroot_db="${pacstrap_dir}/var/lib/pacman"
 
     # Create pacman directories in the chroot (pacstrap normally does this).
+    # Also create /proc, /sys, /dev which arch-chroot needs to mount.
     _unshare install -d -m 0755 -o 0 -g 0 \
         "${_chroot_db}" \
         "${_chroot_db}/sync" \
         "${pacstrap_dir}/var/cache/pacman/pkg" \
-        "${pacstrap_dir}/var/log"
+        "${pacstrap_dir}/var/log" \
+        "${pacstrap_dir}/proc" \
+        "${pacstrap_dir}/sys" \
+        "${pacstrap_dir}/dev"
 
     # Pre-download package databases with curl into the chroot's DB directory.
     # This bypasses pacman's sync/download mechanism entirely and guarantees

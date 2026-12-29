@@ -378,6 +378,15 @@ _make_packages() {
     # host pacman -r install then resolves all packages correctly.
     local _pacman_conf="${work_dir}/${buildmode}.pacman.conf"
 
+    # pacstrap normally creates these pacman directories in the chroot before
+    # syncing. When using host pacman -r directly, we must create them first,
+    # otherwise pacman fails with "could not find or read directory".
+    _unshare install -d -m 0755 -o 0 -g 0 \
+        "${pacstrap_dir}/var/lib/pacman" \
+        "${pacstrap_dir}/var/lib/pacman/sync" \
+        "${pacstrap_dir}/var/cache/pacman/pkg" \
+        "${pacstrap_dir}/var/log" 2>/dev/null || true
+
     _msg_info "Syncing package databases (host pacman -r)..."
     # Unset TMPDIR to work around https://bugs.archlinux.org/task/70580
     if [[ "${quiet}" = "y" ]]; then

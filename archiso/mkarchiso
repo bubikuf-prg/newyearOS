@@ -368,13 +368,15 @@ _make_packages() {
         export ARCHISO_TLSCA_FD
     fi
 
-    # Install packages using host pacman -r with the original iso.pacman.conf.
-    # The XferCommand (pacman-xfer wrapper) runs on the HOST where curl exists,
-    # so it reliably downloads .db and .pkg files. The wrapper tolerates 404 on
-    # .db.sig (creates empty file) so SigLevel=Required DatabaseOptional
-    # completes the DB update. pacman -r prefixes the default DBPath
-    # (/var/lib/pacman/) with the chroot root, so the DB is stored in the
-    # chroot's /var/lib/pacman/ directory.
+    # Install packages using host pacman -r with a clean install config that
+    # has NO XferCommand. pacman runs on the HOST (where its built-in libcurl
+    # downloader is compiled in and works reliably — verified: host `pacman -Sy`
+    # downloads core.db/extra.db from the geo mirror). The XferCommand approach
+    # FAILED with `pacman -r`: the wrapper was invoked but downloaded nothing,
+    # so the DB never synced. With `-r`, pacman prefixes the default DBPath
+    # (/var/lib/pacman/) and CacheDir with the chroot root, so the DB and
+    # downloaded packages land in the chroot. SigLevel=Required DatabaseOptional
+    # tolerates the mirror's 404 on .db.sig (pacman warns but continues).
     local _pacman_conf="${work_dir}/${buildmode}.pacman.conf"
     local _chroot_db="${pacstrap_dir}/var/lib/pacman"
 
@@ -385,15 +387,33 @@ _make_packages() {
         "${pacstrap_dir}/var/cache/pacman/pkg" \
         "${pacstrap_dir}/var/log"
 
-    _msg_info "Syncing and installing packages (host pacman -r -Sy)..."
-    # -Sy syncs the DB (XferCommand/curl downloads .db, wrapper handles .sig
-    # 404), then -S installs. --noconfirm avoids the libreoffice provider
-    # prompt. The original iso.pacman.conf has XferCommand + SigLevel=Required
-    # DatabaseOptional, which is the correct combination for host pacman -r.
+    # Generate a clean install config for the host pacman -r run.
+    # NO XferCommand (use built-in downloader). SigLevel=Required DatabaseOptional
+    # tolerates 404 on .db.sig. Explicit Server lines point to the reliable geo
+    # mirror (the chroot's mirrorlist has mirrors that fail DNS in CI).
+    local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
+    cat > "${_install_conf}" <<'INSTALL_CONF'
+[options]
+Architecture = auto
+HoldPkg = pacman glibc
+ParallelDownloads = 1
+SigLevel = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+[core]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+
+[extra]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+INSTALL_CONF
+
+    _msg_info "Syncing and installing packages (host pacman -r -Sy, built-in downloader)..."
+    # -Sy syncs the DB (built-in libcurl downloads .db), then -S installs.
+    # --noconfirm avoids the libreoffice provider prompt.
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)
@@ -406,7 +426,7 @@ _make_packages() {
 
     # Clean pacman cache (pacstrap -c equivalent)
     if [[ "${_pacstrap_options[*]}" == *"-c"* ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Scc --noconfirm >/dev/null 2>&1 || true
     fi
 
     if [[ -v cert_list[0] ]]; then

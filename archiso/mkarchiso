@@ -420,9 +420,12 @@ HoldPkg = pacman glibc
 ParallelDownloads = 5
 SigLevel = Required DatabaseOptional
 LocalFileSigLevel = Optional
-DBPath    = ${_chroot_db}/
-CacheDir  = ${pacstrap_dir}/var/cache/pacman/pkg/
-LogFile   = ${pacstrap_dir}/var/log/pacman.log
+# Relative paths: pacman --root prepends the chroot dir, so these resolve
+# to ${pacstrap_dir}/var/lib/pacman/ etc. (absolute paths would be
+# double-prefixed and not found).
+DBPath    = var/lib/pacman/
+CacheDir  = var/cache/pacman/pkg/
+LogFile   = var/log/pacman.log
 
 [core]
 Server = https://geo.mirror.pkgbuild.com/\$repo/os/\$arch

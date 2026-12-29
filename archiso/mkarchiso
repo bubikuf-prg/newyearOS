@@ -502,6 +502,12 @@ INSTALL_CONF
     env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath "${_host_db}" -Ss amdgpu 2>&1 | head -5 || true
     echo "=== DIAG: chroot local DB dir ==="
     _unshare ls -la "${_chroot_db}/local/" 2>&1 | head -5 || true
+    echo "=== DIAG: pacman -r -S single pkg (linux-firmware-amdgpu) ==="
+    env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm linux-firmware-amdgpu 2>&1 | head -10 || true
+    echo "=== DIAG: pacman -r -S --dbpath HOSTDB single pkg ==="
+    env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath "${_host_db}" -S --noconfirm linux-firmware-amdgpu 2>&1 | head -10 || true
+    echo "=== DIAG: pacman -r -Sy -S single pkg ==="
+    env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy -S --noconfirm linux-firmware-amdgpu 2>&1 | head -10 || true
 
     # Step 3: install packages into the chroot using the populated chroot DB.
     # No -Sy: the chroot sync DB is already populated. -S resolves from it.

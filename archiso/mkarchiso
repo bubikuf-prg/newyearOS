@@ -457,16 +457,17 @@ INSTALL_CONF
         env -u TMPDIR pacman -Sy
     fi
 
-    # Step 2: copy the synced host DB into the chroot DBPath.
-    _unshare cp -a /var/lib/pacman/sync/. "${_chroot_db}/sync/" 2>/dev/null || true
-
-    # Step 3: install packages into the chroot using the synced chroot DB.
-    # No -Sy: the chroot DB is already populated. -S resolves from it.
-    # Packages download via the built-in downloader into the chroot cache.
+    # Step 2: install packages into the chroot using the HOST-synced DB.
+    # --dbpath /var/lib/pacman points pacman at the host DB (synced in step 1,
+    # verified working: host `pacman -Ss` resolved packages from it). Packages
+    # download via the built-in downloader into the chroot cache (CacheDir is
+    # prefixed by -r). No -Sy: the DB is already synced, so -S resolves from it.
+    # Copying the DB into the chroot DBPath and using `pacman -r -S` FAILED:
+    # pacman did not load the chroot DB, yielding "target not found".
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath /var/lib/pacman -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath /var/lib/pacman -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)

@@ -407,13 +407,20 @@ Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 INSTALL_CONF
 
-    _msg_info "Syncing and installing packages (host pacman -r -Sy, built-in downloader)..."
-    # -Sy syncs the DB (built-in libcurl downloads .db), then -S installs.
-    # --noconfirm avoids the libreoffice provider prompt.
+    _msg_info "Syncing and installing packages (host pacman -r, built-in downloader)..."
+    # Split sync (-Sy) and install (-S) into TWO separate pacman invocations.
+    # Combined `-Sy -S` in one call FAILS with `target not found`: pacman
+    # downloads the DB but never loads it into memory before resolving the -S
+    # targets (the chroot DB is written but the in-process DB stays stale).
+    # Separate invocations persist the synced DB to disk, so the -S call reads
+    # it correctly (verified: separate `-Sy` then `-Ss` resolved packages).
+    # Built-in libcurl downloader (no XferCommand) handles DB + pkg downloads.
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)

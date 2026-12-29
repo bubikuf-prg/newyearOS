@@ -441,11 +441,16 @@ INSTALL_CONF
     # Step 2: copy the synced host DB into the chroot DBPath.
     _unshare cp -a "${_host_db}/sync/." "${_chroot_db}/sync/"
 
-    # Step 3: install packages into the chroot using the populated chroot DB.
+    # Step 3: install packages into the chroot using the HOST-synced DB.
+    # --dbpath "${_host_db}" makes pacman read the host-synced DB directly
+    # (verified working in the CI diagnostic: `pacman -r --dbpath HOSTDB -Ss`
+    # resolved packages). Without --dbpath, `pacman -r -S` with the full
+    # package list fails to load the chroot sync DB, yielding "target not
+    # found" (single-package -S worked, but the full list did not).
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath "${_host_db}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
+        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" --dbpath "${_host_db}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 
     # Generate /etc/fstab (pacstrap -G equivalent)

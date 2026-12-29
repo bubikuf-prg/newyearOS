@@ -441,21 +441,21 @@ INSTALL_CONF
     # Step 2: copy the synced host DB into the chroot DBPath.
     _unshare cp -a "${_host_db}/sync/." "${_chroot_db}/sync/"
 
-    # Step 3: warm-up — load the sync DB WITHOUT syncing. The first `pacman -r -S`
-    # invocation with a full package list triggers a DB sync that downloads the
-    # .db but never loads it (the persistent "download but don't load" bug),
-    # yielding "target not found". A `-Ss` search loads the sync DB from disk
-    # without syncing, so subsequent `-S` calls read it correctly.
-    # (Verified: in the CI diagnostic, `pacman -r -Ss` loaded the DB and the
-    # following single-package `-S` resolved and downloaded successfully.)
-    env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Ss linux-firmware-amdgpu >/dev/null 2>&1 || true
-
-    # Step 4: install packages into the chroot using the loaded chroot DB.
-    if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
-    else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
-    fi
+    # Step 3: install packages into the chroot ONE AT A TIME.
+    # `pacman -r -S` with the FULL package list triggers a DB sync that downloads
+    # the .db but never loads it (the persistent "download but don't load" bug),
+    # yielding "target not found" for all packages. A SINGLE-package `-S` does
+    # NOT sync and resolves correctly (verified in the CI diagnostic: single-pkg
+    # `pacman -r -S` resolved dependencies and started downloading). So we loop
+    # over packages and install each individually. This is slower but reliable.
+    local _pkg
+    for _pkg in "${buildmode_pkg_list[@]}"; do
+        if [[ "${quiet}" = "y" ]]; then
+            env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "$_pkg" >/dev/null
+        else
+            env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "$_pkg"
+        fi
+    done
 
     # Generate /etc/fstab (pacstrap -G equivalent)
     _msg_info "Generating /etc/fstab..."

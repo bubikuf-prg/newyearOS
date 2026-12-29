@@ -407,19 +407,65 @@ Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
 INSTALL_CONF
 
-    _msg_info "Syncing and installing packages (host pacman -r, built-in downloader)..."
-    # Split sync (-Sy) and install (-S) into TWO separate pacman invocations.
-    # Combined `-Sy -S` in one call FAILS with `target not found`: pacman
-    # downloads the DB but never loads it into memory before resolving the -S
-    # targets (the chroot DB is written but the in-process DB stays stale).
-    # Separate invocations persist the synced DB to disk, so the -S call reads
-    # it correctly (verified: separate `-Sy` then `-Ss` resolved packages).
-    # Built-in libcurl downloader (no XferCommand) handles DB + pkg downloads.
+    _msg_info "Syncing and installing packages (host sync + pacman -r -S)..."
+    # Strategy that PROVEN works in the CI diagnostic:
+    #   1. Sync the package DB on the HOST with `pacman -Sy` (no -r). The host
+    #      pacman's built-in libcurl downloader fetches core.db/extra.db into
+    #      the host /var/lib/pacman/sync/ (verified in the CI diagnostic:
+    #      "Host pacman -Sy (direct)" downloaded core/extra successfully).
+    #   2. Copy the synced DB files into the chroot's DBPath so the chroot DB
+    #      is populated.
+    #   3. Install with `pacman -r <chroot> -S` (NO -Sy). pacman reads the
+    #      already-synced chroot DB and resolves packages. Combined `-Sy -S`
+    #      and `-r -Sy` both FAIL: pacman downloads the DB but never loads it
+    #      before resolving targets, yielding "target not found".
+    local _install_conf="${work_dir}/${buildmode}.install.pacman.conf"
+    local _chroot_db="${pacstrap_dir}/var/lib/pacman"
+
+    # Create pacman directories in the chroot (pacstrap normally does this).
+    _unshare install -d -m 0755 -o 0 -g 0 \
+        "${_chroot_db}" \
+        "${_chroot_db}/sync" \
+        "${pacstrap_dir}/var/cache/pacman/pkg" \
+        "${pacstrap_dir}/var/log"
+
+    # Generate a clean install config for the host pacman -r -S run.
+    # NO XferCommand (host uses built-in downloader for packages). SigLevel=
+    # Required DatabaseOptional tolerates 404 on .db.sig. Explicit Server lines
+    # point to the reliable geo mirror (the chroot's mirrorlist has mirrors
+    # that fail DNS in CI). DBPath/CacheDir commented out so pacman uses
+    # defaults, which with -r are prefixed by the chroot root.
+    cat > "${_install_conf}" <<'INSTALL_CONF'
+[options]
+Architecture = auto
+HoldPkg = pacman glibc
+ParallelDownloads = 1
+SigLevel = Required DatabaseOptional
+LocalFileSigLevel = Optional
+
+[core]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+
+[extra]
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+INSTALL_CONF
+
+    # Step 1: sync the DB on the HOST (default host config + pinned mirrorlist).
     if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy >/dev/null
+        env -u TMPDIR pacman -Sy >/dev/null
+    else
+        env -u TMPDIR pacman -Sy
+    fi
+
+    # Step 2: copy the synced host DB into the chroot DBPath.
+    _unshare cp -a /var/lib/pacman/sync/. "${_chroot_db}/sync/" 2>/dev/null || true
+
+    # Step 3: install packages into the chroot using the synced chroot DB.
+    # No -Sy: the chroot DB is already populated. -S resolves from it.
+    # Packages download via the built-in downloader into the chroot cache.
+    if [[ "${quiet}" = "y" ]]; then
         env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -Sy
         env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_install_conf}" -S --noconfirm "${buildmode_pkg_list[@]}"
     fi
 

@@ -57,14 +57,42 @@ jobs:
           # abort the sync before the "updating database" step — leaving the
           # chroot DB empty/stale and causing "target not found" for packages
           # that DO exist in the downloaded DB. geo.mirror.pkgbuild.com serves
-          # all .db/.sig/.pkg files reliably (verified: extra.db downloads
-          # fully with no 404), so pin it as the sole mirror.
+          # .db/.pkg files reliably (verified: extra.db downloads fully), so
+          # pin it as the sole mirror.
           cp /etc/pacman.d/mirrorlist /etc/pacman.d/mirrorlist.bak || true
           printf '%s\n' \
             'Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch' \
             > /etc/pacman.d/mirrorlist
           echo "=== Pinned mirrorlist ==="
           cat /etc/pacman.d/mirrorlist
+
+          # Install the pacman-xfer XferCommand wrapper on the HOST too.
+          # pacman's XferCommand (set in iso.pacman.conf) is executed by the
+          # host pacman when running `pacman -r <chroot>`, so the wrapper must
+          # exist on the host as well as inside the chroot (overlay). It
+          # tolerates 404 on .db.sig (creates an empty file) so pacman with
+          # SigLevel=DatabaseOptional completes the DB update instead of
+          # aborting the sync.
+          install -d -m 0755 /usr/local/bin
+          cat > /usr/local/bin/pacman-xfer <<'XFER'
+          #!/bin/sh
+          # pacman-xfer: XferCommand wrapper. Downloads with curl (resume,
+          # fail-fast). Tolerates 404 on .db.sig by creating an empty file so
+          # pacman (SigLevel=DatabaseOptional) ignores the missing signature
+          # and completes the DB update. Real failures for .db/.pkg propagate.
+          out="$1"
+          url="$2"
+          if /usr/bin/curl -L -C - -f -o "$out" "$url" 2>/dev/null; then
+              exit 0
+          fi
+          case "$out" in
+              *.sig) : > "$out"; exit 0 ;;
+              *) exit 1 ;;
+          esac
+          XFER
+          chmod 0755 /usr/local/bin/pacman-xfer
+          echo "=== pacman-xfer installed ==="
+          ls -l /usr/local/bin/pacman-xfer
 
       - name: Build NewYear OS ISO
         run: |

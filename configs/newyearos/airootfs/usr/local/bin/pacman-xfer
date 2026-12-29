@@ -1,0 +1,35 @@
+#!/bin/sh
+# pacman-xfer: XferCommand wrapper for pacman.
+#
+# Downloads files with curl (with resume, fail-fast). The Arch mirror used
+# during the ISO build (geo.mirror.pkgbuild.com) returns HTTP 404 for .db.sig
+# signature files. With `curl -f` that makes curl exit 22, and pacman aborts
+# the database sync before the "updating database" step — leaving the package
+# DB un-updated and causing "target not found" for every package in that repo.
+#
+# This wrapper tolerates 404 on .sig files by creating an empty file: pacman
+# with SigLevel = DatabaseOptional ignores the missing signature and completes
+# the DB update. Real download failures for .db / .pkg files still exit 1.
+#
+# pacman invokes: XferCommand %o %u  (output file, URL)
+
+out="$1"
+url="$2"
+
+if /usr/bin/curl -L -C - -f -o "$out" "$url" 2>/dev/null; then
+    exit 0
+fi
+
+# Download failed. For signature files, create an empty file so pacman
+# (SigLevel = DatabaseOptional) treats the signature as missing/optional and
+# continues with the database update. For anything else (.db, .pkg), propagate
+# the failure so pacman reports a real error.
+case "$out" in
+    *.sig)
+        : > "$out"
+        exit 0
+        ;;
+    *)
+        exit 1
+        ;;
+esac

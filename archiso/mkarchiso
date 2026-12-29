@@ -368,34 +368,41 @@ _make_packages() {
         export ARCHISO_TLSCA_FD
     fi
 
-    # Sync package databases and install packages using the HOST pacman (-r)
-    # instead of pacstrap. pacstrap runs pacman INSIDE the chroot, where only
-    # bootstrap packages (base, arch-install-scripts) are present at sync time —
-    # curl and other download tools are NOT yet installed, so the XferCommand
-    # fails silently and the DB is never updated, causing "target not found"
-    # for every package. The host pacman -r sync (with the host's curl and
-    # pacman-xfer wrapper) reliably downloads and updates the DB, and the
-    # host pacman -r install then resolves all packages correctly.
+    # Sync package databases and install packages using the HOST pacman (-r).
+    # pacstrap runs pacman INSIDE the chroot where only bootstrap packages are
+    # present at sync time (no curl/download tools), so the sync fails silently
+    # and the DB is never updated. The host pacman -r approach works, but its
+    # sync can leave the DB partially loaded in this CI environment. To make
+    # the build deterministic, we pre-download the package databases with curl
+    # (which reliably fetches .db files) into the chroot's pacman DB directory,
+    # then run pacman -r -S WITHOUT -Sy so it uses the local DB directly.
     local _pacman_conf="${work_dir}/${buildmode}.pacman.conf"
+    local _chroot_db="${pacstrap_dir}/var/lib/pacman"
 
-    # pacstrap normally creates these pacman directories in the chroot before
-    # syncing. When using host pacman -r directly, we must create them first,
-    # otherwise pacman fails with "could not find or read directory".
+    # Create pacman directories in the chroot (pacstrap normally does this).
     _unshare install -d -m 0755 -o 0 -g 0 \
-        "${pacstrap_dir}/var/lib/pacman" \
-        "${pacstrap_dir}/var/lib/pacman/sync" \
+        "${_chroot_db}" \
+        "${_chroot_db}/sync" \
         "${pacstrap_dir}/var/cache/pacman/pkg" \
         "${pacstrap_dir}/var/log" 2>/dev/null || true
 
-    _msg_info "Syncing package databases (host pacman -r)..."
-    # Unset TMPDIR to work around https://bugs.archlinux.org/task/70580
-    if [[ "${quiet}" = "y" ]]; then
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Sy --noconfirm >/dev/null
-    else
-        env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -Sy --noconfirm
-    fi
+    # Pre-download package databases with curl into the chroot's DB directory.
+    # This bypasses pacman's sync/download mechanism entirely and guarantees
+    # the .db files are complete and present before installation.
+    _msg_info "Downloading package databases with curl..."
+    local _repo base_url
+    base_url="https://geo.mirror.pkgbuild.com"
+    for _repo in core extra; do
+        _msg_info "  Downloading ${_repo}.db..."
+        if ! curl -fSL -o "${_chroot_db}/${_repo}.db" \
+            "${base_url}/${_repo}/os/x86_64/${_repo}.db" 2>/dev/null; then
+            _msg_error "Failed to download ${_repo}.db from ${base_url}." 1
+        fi
+    done
 
-    _msg_info "Installing packages (host pacman -r)..."
+    _msg_info "Installing packages (host pacman -r, no sync)..."
+    # Use -S (not -Sy) so pacman uses the pre-downloaded local DB directly.
+    # --noconfirm avoids the libreoffice fresh/still provider prompt.
     if [[ "${quiet}" = "y" ]]; then
         env -u TMPDIR pacman -r "${pacstrap_dir}" --config "${_pacman_conf}" -S --noconfirm "${buildmode_pkg_list[@]}" >/dev/null
     else
